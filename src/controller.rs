@@ -109,7 +109,7 @@ impl CoreController {
                 log::info!("Server Hello received. Starting listen mode...");
                 if self.config.auto_listen || self.session_active {
                     log::info!("Auto listen enabled; opening listening session");
-                    // 使用正确的 session_id 发送 listen 命令
+                    // Send the listen command with the current session_id.
                     self.send_auto_listen_command().await;
                 } else {
                     log::info!("Auto listen disabled; waiting for session start");
@@ -168,15 +168,19 @@ impl CoreController {
                         self.should_mute_mic = true;
                         self.state = SystemState::Speaking;
                         self.broadcast_state();
-                        log::info!("TTS Started (state={}), muting mic for AEC, sending state 6 to GUI", state);
+                        log::info!("TTS started (state={}); muting mic, sending state 6 to GUI", state);
                         if let Err(e) = self.gui_bridge.send_message(r#"{"state": 6}"#).await {
                             log::error!("Failed to send state 6 to GUI: {}", e);
                         }
-                    } else if state == "stop" || state == "sentence_end" {
+                    } else if state == "sentence_end" {
+                        // A TTS stream may contain several sentences; keep the mic
+                        // muted until the final "stop".
+                        log::info!("TTS sentence ended; keeping mic muted");
+                    } else if state == "stop" {
                         self.should_mute_mic = false;
                         self.state = SystemState::Idle;
                         self.broadcast_state();
-                        log::info!("TTS Stopped (state={}), unmuting mic, sending state 3 to GUI", state);
+                        log::info!("TTS stopped; unmuting mic, sending state 3 to GUI");
                         if let Err(e) = self.gui_bridge.send_message(r#"{"state": 3}"#).await {
                             log::error!("Failed to send state 3 to GUI: {}", e);
                         }
@@ -188,7 +192,7 @@ impl CoreController {
 
                 if let Some(t) = msg.text {
                     log::info!("TTS: {}", t);
-                    // 仅在开启TTS显示开关时才将文本发送给GUI显示
+                    // Show TTS text in the GUI only when enabled.
                     if self.config.enable_tts_display {
                         if let Err(e) = self.gui_bridge.send_message(&text).await {
                             log::error!("Failed to send TTS text to GUI: {}", e);
