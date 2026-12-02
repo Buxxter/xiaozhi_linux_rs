@@ -17,6 +17,8 @@ pub struct CoreController {
     should_mute_mic: bool,
     /// Session is open: microphone audio is streamed to the server.
     session_active: bool,
+    /// Server hello has been received on the current WebSocket.
+    hello_received: bool,
     config: Config,
     net_tx: mpsc::Sender<NetCommand>,
     audio_bridge: Arc<AudioBridge>,
@@ -37,6 +39,7 @@ impl CoreController {
             current_session_id: None,
             should_mute_mic: false,
             session_active: false,
+            hello_received: false,
             config,
             net_tx,
             audio_bridge,
@@ -70,6 +73,7 @@ impl CoreController {
             NetEvent::Disconnected => {
                 log::info!("WebSocket Disconnected; closing session");
                 self.session_active = false;
+                self.hello_received = false;
                 self.should_mute_mic = true;
                 self.state = SystemState::NetworkError;
                 self.broadcast_state();
@@ -101,8 +105,9 @@ impl CoreController {
 
         match msg.msg_type.as_str() {
             "hello" => {
+                self.hello_received = true;
                 log::info!("Server Hello received. Starting listen mode...");
-                if self.config.auto_listen {
+                if self.config.auto_listen || self.session_active {
                     log::info!("Auto listen enabled; opening listening session");
                     // 使用正确的 session_id 发送 listen 命令
                     self.send_auto_listen_command().await;
@@ -284,8 +289,12 @@ impl CoreController {
         self.should_mute_mic = false;
         self.state = SystemState::Listening;
         self.broadcast_state();
-        log::info!("Session opened (listening)");
-        self.send_auto_listen_command().await;
+        if self.hello_received {
+            log::info!("Session opened (listening)");
+            self.send_auto_listen_command().await;
+        } else {
+            log::info!("Session opened; waiting for server hello");
+        }
     }
 
     async fn session_close(&mut self) {
