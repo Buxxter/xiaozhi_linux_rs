@@ -20,6 +20,8 @@ pub enum NetEvent {
 
 #[derive(Debug)]
 pub enum NetCommand {
+    Open,
+    Close,
     SendText(String),
     SendBinary(Vec<u8>),
 }
@@ -69,23 +71,25 @@ impl NetLink {
         Self { config, tx, rx_cmd, mcp_server }
     }
 
-    // 如果发生错误断开连接，5秒后重连
+    /// Wait for an explicit Open command, run one WebSocket session, then
+    /// return to idle. There is no automatic reconnect: the next session
+    /// opens a new connection.
     pub async fn run(mut self) {
-        // 重试机制，指数退避
-        let mut retry_delay = 1;
         loop {
-            if let Err(e) = self.connect_and_loop().await {
-                log::error!("Connection error: {}. Retrying in {}s...", e, retry_delay);
-                let _ = self.tx.send(NetEvent::Disconnected).await;
-                tokio::time::sleep(tokio::time::Duration::from_secs(retry_delay)).await;
-                retry_delay = std::cmp::min(retry_delay * 2, 60);
-            } else {
-                // 如果连接和主循环正常退出，重置重试延迟
-                // If it returns Ok, it might mean clean exit or just a disconnect that wasn't caught as Err?
-                // In our case, connect_and_loop returns Err on disconnect.
-                // If it returns Ok, it means we are shutting down (rx_cmd closed).
-                break;
+            loop {
+                match self.rx_cmd.recv().await {
+                    Some(NetCommand::Open) => break,
+                    Some(NetCommand::Close) => continue,
+                    Some(_) => continue,
+                    None => return,
+                }
             }
+            log::info!("Opening session WebSocket");
+            if let Err(e) = self.connect_and_loop().await {
+                log::error!("Session WebSocket error: {}", e);
+            }
+            let _ = self.tx.send(NetEvent::Disconnected).await;
+            log::info!("Session WebSocket closed; waiting for next session");
         }
     }
 
@@ -213,7 +217,7 @@ impl NetLink {
                                 }
                                 Message::Close(frame) => {
                                     log::info!("Server closed connection: {:?}", frame);
-                                    return Err(anyhow::anyhow!("Connection closed"));
+                                    return Ok(());
                                 }
                                 _ => {}
                             }
@@ -229,6 +233,12 @@ impl NetLink {
                         }
                         NetCommand::SendBinary(data) => {
                             write.send(Message::Binary(data.into())).await?;
+                        }
+                        NetCommand::Open => {}
+                        NetCommand::Close => {
+                            log::info!("Closing session WebSocket");
+                            let _ = write.send(Message::Close(None)).await;
+                            return Ok(());
                         }
                     }
                 }

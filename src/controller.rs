@@ -71,13 +71,13 @@ impl CoreController {
                 }
             }
             NetEvent::Disconnected => {
-                log::info!("WebSocket Disconnected; closing session");
+                log::info!("WebSocket Disconnected; session closed");
                 self.session_active = false;
                 self.hello_received = false;
                 self.should_mute_mic = true;
-                self.state = SystemState::NetworkError;
+                self.state = SystemState::Idle;
                 self.broadcast_state();
-                if let Err(e) = self.gui_bridge.send_message(r#"{"state": 4}"#).await {
+                if let Err(e) = self.gui_bridge.send_message(r#"{"state": 3}"#).await {
                     log::error!("Failed to send to GUI: {}", e);
                 }
             }
@@ -106,13 +106,16 @@ impl CoreController {
         match msg.msg_type.as_str() {
             "hello" => {
                 self.hello_received = true;
-                log::info!("Server Hello received. Starting listen mode...");
-                if self.config.auto_listen || self.session_active {
-                    log::info!("Auto listen enabled; opening listening session");
+                log::info!("Server Hello received");
+                if self.session_active {
+                    log::info!("Starting listen for the active session");
                     // Send the listen command with the current session_id.
                     self.send_auto_listen_command().await;
                 } else {
-                    log::info!("Auto listen disabled; waiting for session start");
+                    log::info!("No active session; closing connection");
+                    if let Err(e) = self.net_tx.send(NetCommand::Close).await {
+                        log::error!("Failed to close connection: {}", e);
+                    }
                 }
             }
             "iot" => {
@@ -184,7 +187,10 @@ impl CoreController {
                         if let Err(e) = self.gui_bridge.send_message(r#"{"state": 3}"#).await {
                             log::error!("Failed to send state 3 to GUI: {}", e);
                         }
-                        if self.config.auto_listen {
+                        if self.session_active {
+                            // Re-arm listening for a possible follow-up turn in
+                            // the same session.
+                            log::info!("TTS stopped; re-arming listening");
                             self.send_auto_listen_command().await;
                         }
                     }
@@ -278,6 +284,21 @@ impl CoreController {
                     _ => {}
                 }
             }
+            if value.get("type").and_then(|v| v.as_str()) == Some("abort") {
+                // Forward abort to the server, then resume listening in the
+                // same session so the conversation context is preserved.
+                if let Err(e) = self.net_tx.send(NetCommand::SendText(msg)).await {
+                    log::error!("Failed to send abort to NetLink: {}", e);
+                }
+                self.should_mute_mic = false;
+                self.state = SystemState::Listening;
+                self.broadcast_state();
+                log::info!("Abort received; resuming listening");
+                if self.session_active && self.hello_received {
+                    self.send_auto_listen_command().await;
+                }
+                return;
+            }
         }
 
         if let Err(e) = self.net_tx.send(NetCommand::SendText(msg)).await {
@@ -287,6 +308,13 @@ impl CoreController {
 
     async fn session_open(&mut self) {
         if self.session_active {
+            self.should_mute_mic = false;
+            self.state = SystemState::Listening;
+            self.broadcast_state();
+            if self.hello_received {
+                log::info!("Session already active; re-arming listening");
+                self.send_auto_listen_command().await;
+            }
             return;
         }
         self.session_active = true;
@@ -296,8 +324,10 @@ impl CoreController {
         if self.hello_received {
             log::info!("Session opened (listening)");
             self.send_auto_listen_command().await;
+        } else if let Err(e) = self.net_tx.send(NetCommand::Open).await {
+            log::error!("Failed to open WebSocket: {}", e);
         } else {
-            log::info!("Session opened; waiting for server hello");
+            log::info!("Session requested; opening WebSocket");
         }
     }
 
@@ -306,6 +336,7 @@ impl CoreController {
             return;
         }
         self.session_active = false;
+        self.hello_received = false;
         self.should_mute_mic = true;
         self.state = SystemState::Idle;
         self.broadcast_state();
@@ -316,6 +347,9 @@ impl CoreController {
         );
         if let Err(e) = self.net_tx.send(NetCommand::SendText(stop)).await {
             log::error!("Failed to send listen stop: {}", e);
+        }
+        if let Err(e) = self.net_tx.send(NetCommand::Close).await {
+            log::error!("Failed to close WebSocket: {}", e);
         }
         log::info!("Session closed (mic muted)");
     }
