@@ -15,6 +15,8 @@ pub struct CoreController {
     state: SystemState,
     current_session_id: Option<String>,
     should_mute_mic: bool,
+    /// Session is open: microphone audio is streamed to the server.
+    session_active: bool,
     config: Config,
     net_tx: mpsc::Sender<NetCommand>,
     audio_bridge: Arc<AudioBridge>,
@@ -34,6 +36,7 @@ impl CoreController {
             state: SystemState::Idle,
             current_session_id: None,
             should_mute_mic: false,
+            session_active: false,
             config,
             net_tx,
             audio_bridge,
@@ -65,7 +68,9 @@ impl CoreController {
                 }
             }
             NetEvent::Disconnected => {
-                log::info!("WebSocket Disconnected");
+                log::info!("WebSocket Disconnected; closing session");
+                self.session_active = false;
+                self.should_mute_mic = true;
                 self.state = SystemState::NetworkError;
                 self.broadcast_state();
                 if let Err(e) = self.gui_bridge.send_message(r#"{"state": 4}"#).await {
@@ -227,7 +232,7 @@ impl CoreController {
     pub async fn handle_audio_event(&mut self, event: AudioEvent) {
         match event {
             AudioEvent::AudioData(data) => {
-                if self.should_mute_mic {
+                if self.should_mute_mic || !self.session_active {
                     return;
                 }
                 if self.state != SystemState::Listening {
@@ -248,8 +253,57 @@ impl CoreController {
     pub async fn handle_gui_event(&mut self, event: GuiEvent) {
         let GuiEvent::Message(msg) = event;
         log::info!("Received Message from GUI: {}", msg);
+
+        // Local session control; do not forward it to the cloud.
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&msg) {
+            if value.get("type").and_then(|v| v.as_str()) == Some("session") {
+                match value.get("state").and_then(|v| v.as_str()) {
+                    Some("start") => {
+                        self.session_open().await;
+                        return;
+                    }
+                    Some("stop") => {
+                        self.session_close().await;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         if let Err(e) = self.net_tx.send(NetCommand::SendText(msg)).await {
             log::error!("Failed to send text to NetLink: {}", e);
         }
+    }
+
+    async fn session_open(&mut self) {
+        if self.session_active {
+            return;
+        }
+        self.session_active = true;
+        self.should_mute_mic = false;
+        self.state = SystemState::Listening;
+        self.broadcast_state();
+        log::info!("Session opened (listening)");
+        self.send_auto_listen_command().await;
+    }
+
+    async fn session_close(&mut self) {
+        if !self.session_active {
+            return;
+        }
+        self.session_active = false;
+        self.should_mute_mic = true;
+        self.state = SystemState::Idle;
+        self.broadcast_state();
+        let session_id = self.current_session_id.as_deref().unwrap_or("");
+        let stop = format!(
+            r#"{{"session_id":"{}","type":"listen","state":"stop"}}"#,
+            session_id
+        );
+        if let Err(e) = self.net_tx.send(NetCommand::SendText(stop)).await {
+            log::error!("Failed to send listen stop: {}", e);
+        }
+        log::info!("Session closed (mic muted)");
     }
 }
