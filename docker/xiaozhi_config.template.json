@@ -1,0 +1,28 @@
+{
+  "capture_device": "default",
+  "playback_device": "default",
+  "stream_format": "opus",
+  "playback_sample_rate": 48000,
+  "playback_channels": 2,
+  "playback_period_size": 960,
+  "gui_local_port": 5678,
+  "gui_remote_port": 5679,
+  "gui_local_ip": "0.0.0.0",
+  "gui_remote_ip": "127.0.0.1",
+  "gui_buffer_size": 4096,
+  "ws_url": "ws://${SRV_HOST}:${SRV_WS_PORT}/xiaozhi/v1/",
+  "ota_url": "http://${SRV_HOST}:${SRV_WS_PORT}/xiaozhi/ota/",
+  "ws_token": "",
+  "device_id": "${DEVICE_ID}",
+  "client_id": "${CLIENT_ID}",
+  "hello_format": "opus",
+  "hello_sample_rate": 16000,
+  "hello_channels": 1,
+  "hello_frame_duration": 60,
+  "enable_tts_display": false,
+  "auto_listen": false,
+  "mcp": {
+    "enabled": false,
+    "tools": []
+  }
+}
