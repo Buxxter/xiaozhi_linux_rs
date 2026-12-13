@@ -1,0 +1,29 @@
+# Reference stack: builds the image from the checked-out repository and runs
+# the client. It is an example and a smoke-test fixture, not a distribution
+# unit: copy it into your deployment and adapt it there instead of including
+# this file from another project.
+#
+# Requires XIAOZHI_WS_URL, XIAOZHI_OTA_URL and DEVICE_ID in the environment,
+# for example from a `.env` next to this file. `network_mode: host` is needed
+# for the local UDP dialog trigger on port 5678 and for PulseAudio sockets.
+#
+# The config is not mounted here on purpose: with nothing mounted the entrypoint
+# renders /etc/xiaozhi/xiaozhi_config.json from the environment on every start,
+# which keeps the file in step with the variables. Mount a file or a directory
+# over it only when you want to own that file yourself — a mounted config is
+# never rewritten, so later environment changes stop applying.
+
+name: xiaozhi
+
+services:
+  client:
+    image: xiaozhi-linux-rs:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      XIAOZHI_WS_URL: ${XIAOZHI_WS_URL}
+      XIAOZHI_OTA_URL: ${XIAOZHI_OTA_URL}
+      DEVICE_ID: ${DEVICE_ID}

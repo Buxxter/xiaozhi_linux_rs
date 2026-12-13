@@ -1,10 +1,15 @@
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, fs, path::Path};
+use std::sync::OnceLock;
+use std::{borrow::Cow, fs, path::Path, path::PathBuf};
 use uuid::Uuid;
 use crate::mcp_gateway::ExternalToolConfig;
 
 const CONFIG_FILE_NAME: &str = "xiaozhi_config.json";
+
+/// Config file location. Defaults to `./xiaozhi_config.json` (the current
+/// directory) and can be overridden once at start-up with `--config <path>`.
+static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
 
 /// 网络下发流的编码格式（源格式）
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq)]
@@ -85,9 +90,26 @@ pub struct Config {
 }
 
 impl Config {
+    /// Sets the config file path. Call once, before the first config access;
+    /// later calls are ignored.
+    pub fn set_config_path(path: PathBuf) {
+        let _ = CONFIG_PATH.set(path);
+    }
+
+    /// Client identity derived from the device identity: the same `Device-Id`
+    /// always yields the same `Client-Id`, on any machine and after any number
+    /// of restarts, so the pair can never drift apart.
+    pub fn derive_client_id(device_id: &str) -> String {
+        // Fixed name space for the xiaozhi client ids; any constant works, it
+        // only has to stay the same forever.
+        const CLIENT_ID_NAMESPACE: Uuid =
+            Uuid::from_u128(0x6f1c3f5e_9a2b_4d7c_8e10_5b3a7c9d2f41);
+        Uuid::new_v5(&CLIENT_ID_NAMESPACE, device_id.as_bytes()).to_string()
+    }
+
     /// 返回配置文件路径
     fn config_path() -> &'static Path {
-        Path::new(CONFIG_FILE_NAME)
+        CONFIG_PATH.get_or_init(|| PathBuf::from(CONFIG_FILE_NAME))
     }
 
     /// 从编译时设置的环境变量创建配置
@@ -205,22 +227,11 @@ impl Config {
         if path.exists() {
             let content = fs::read_to_string(path)
                 .with_context(|| format!("Failed to read {}", path.display()))?;
-            let mut config: Config = serde_json::from_str(&content)
+            let config: Config = serde_json::from_str(&content)
                 .with_context(|| format!("Failed to parse {}", path.display()))?;
-
-            if config.client_id.trim().is_empty() || config.client_id == "unknown-client" {
-                config.client_id = Uuid::new_v4().to_string();
-                config.save()?;
-            }
-
             Ok(config)
         } else {
-            let mut config = Self::default_from_build().map_err(anyhow::Error::msg)?;
-
-            if config.client_id.trim().is_empty() || config.client_id == "unknown-client" {
-                config.client_id = Uuid::new_v4().to_string();
-            }
-
+            let config = Self::default_from_build().map_err(anyhow::Error::msg)?;
             config.save()?;
             Ok(config)
         }

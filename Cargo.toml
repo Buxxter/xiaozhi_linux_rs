@@ -2,6 +2,7 @@
 name = "xiaozhi_linux_rs"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 
 [dependencies]
 alsa = "0.9"
@@ -20,7 +21,7 @@ url = "2.5.7"
 log = "0.4"
 env_logger = "0.11.8"
 mac_address = "1.1.8"
-uuid = { version = "1.18.1", features = ["v4"] }
+uuid = { version = "1.18.1", features = ["v4", "v5"] }
 async-trait = "0.1.89"
 
 [build-dependencies]
