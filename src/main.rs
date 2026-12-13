@@ -38,6 +38,20 @@ async fn main() -> anyhow::Result<()> {
         })
         .init();
 
+    // Optional: `--config <path>` overrides the config file location.
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--config" => {
+                let path = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--config requires a path"))?;
+                Config::set_config_path(path.into());
+            }
+            other => anyhow::bail!("unknown argument: {other} (expected --config <path>)"),
+        }
+    }
+
     // 加载配置（若不存在则根据编译时默认生成并持久化）
     let mut config = Config::load_or_create()?;
 
@@ -57,9 +71,9 @@ async fn main() -> anyhow::Result<()> {
         config_dirty = true;
     }
 
-    if config.client_id == "unknown-client" {
-        config.client_id = Uuid::new_v4().to_string();
-        log::info!("Generated new Client ID: {}", config.client_id);
+    if config.client_id.trim().is_empty() || config.client_id == "unknown-client" {
+        config.client_id = Config::derive_client_id(&config.device_id);
+        log::info!("Derived Client ID from Device-Id: {}", config.client_id);
         config_dirty = true;
     }
 

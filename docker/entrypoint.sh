@@ -3,35 +3,38 @@
 # The environment is the source of truth: nothing is baked into the image.
 set -eu
 
-TEMPLATE="${CONFIG_TEMPLATE:-/etc/xiaozhi/xiaozhi_config.template.json}"
-CONFIG_DIR="${CONFIG_DIR:-/data}"
+TEMPLATE="${CONFIG_TEMPLATE:-/usr/share/xiaozhi/xiaozhi_config.template.json}"
+CONFIG_DIR="${CONFIG_DIR:-/etc/xiaozhi}"
 CONFIG="${CONFIG_DIR}/xiaozhi_config.json"
 
-: "${SRV_HOST:?SRV_HOST is not set}"
+: "${XIAOZHI_WS_URL:?XIAOZHI_WS_URL is not set}"
+: "${XIAOZHI_OTA_URL:?XIAOZHI_OTA_URL is not set}"
 : "${DEVICE_ID:?DEVICE_ID is not set}"
-: "${SRV_WS_PORT:=8989}"
 
 mkdir -p "${CONFIG_DIR}"
 
-# Stable Client-Id: keep the generated UUID in the state volume so a restart
-# does not present a new client to the server.
-if [ -z "${CLIENT_ID:-}" ]; then
-    if [ -s "${CONFIG_DIR}/client_id" ]; then
-        CLIENT_ID="$(cat "${CONFIG_DIR}/client_id")"
-    else
-        CLIENT_ID="$(cat /proc/sys/kernel/random/uuid)"
-        printf '%s\n' "${CLIENT_ID}" > "${CONFIG_DIR}/client_id"
-    fi
-fi
+export XIAOZHI_WS_URL XIAOZHI_OTA_URL DEVICE_ID
 
-export SRV_HOST SRV_WS_PORT DEVICE_ID CLIENT_ID
+# A path is "mounted" when it is a mount point in mountinfo, field 5.
+mounted() {
+    awk -v p="$1" '$5 == p { found = 1 } END { exit !found }' /proc/self/mountinfo
+}
 
-if [ ! -f "${CONFIG}" ] || [ "${RECREATE_CONFIG:-0}" = "1" ]; then
-    envsubst '${SRV_HOST} ${SRV_WS_PORT} ${DEVICE_ID} ${CLIENT_ID}' \
-        < "${TEMPLATE}" > "${CONFIG}"
+render() {
+    envsubst '${XIAOZHI_WS_URL} ${XIAOZHI_OTA_URL} ${DEVICE_ID}' \
+        < "${TEMPLATE}" > "${CONFIG}.tmp"
+    mv "${CONFIG}.tmp" "${CONFIG}"
     echo "entrypoint: rendered ${CONFIG} from ${TEMPLATE}"
+}
+
+# Mounted config, file or directory, is owned by the operator: never touch it.
+# Anything else is our own state and follows the environment.
+if mounted "${CONFIG}"; then
+    echo "entrypoint: ${CONFIG} is mounted, keeping it"
+elif mounted "${CONFIG_DIR}" && [ -f "${CONFIG}" ]; then
+    echo "entrypoint: ${CONFIG} is in a mounted directory, keeping it"
 else
-    echo "entrypoint: keeping ${CONFIG} (set RECREATE_CONFIG=1 to re-render)"
+    render
 fi
 
-exec xiaozhi_linux_rs "$@"
+exec xiaozhi_linux_rs --config "${CONFIG}" "$@"

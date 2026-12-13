@@ -34,10 +34,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=build /src/target/release/xiaozhi_linux_rs /usr/local/bin/xiaozhi_linux_rs
 
 # The config is rendered from the environment at start: the template is
-# substituted by `entrypoint.sh`. Override the whole template by mounting a
-# file over /etc/xiaozhi/xiaozhi_config.template.json and setting
-# CONFIG_TEMPLATE if the path differs.
-COPY docker/xiaozhi_config.template.json /etc/xiaozhi/xiaozhi_config.template.json
+# substituted by `entrypoint.sh`. It lives outside /etc/xiaozhi on purpose, so
+# that mounting that directory for the config does not hide the template.
+COPY docker/xiaozhi_config.template.json /usr/share/xiaozhi/xiaozhi_config.template.json
 COPY docker/entrypoint.sh /usr/local/bin/xiaozhi-entrypoint.sh
 RUN sed -i 's/\r$//' /usr/local/bin/xiaozhi-entrypoint.sh \
     && chmod +x /usr/local/bin/xiaozhi-entrypoint.sh
