@@ -7,6 +7,7 @@ mod gui_bridge;
 mod mcp_gateway;
 mod net_link;
 mod protocol;
+mod state_adapter;
 mod state_machine;
 
 use audio_bridge::{AudioBridge, AudioEvent};
@@ -170,12 +171,32 @@ async fn main() -> anyhow::Result<()> {
         gui_bridge,
     );
 
+    // State adapter: forward dialog state to marusia-d. An empty URL turns
+    // the adapter off completely (no task, no HTTP client).
+    let adapter_shutdown = if state_adapter::is_enabled(&config.marusia_d) {
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let state_rx = controller.subscribe();
+        let adapter_config = config.marusia_d.clone();
+        log::info!(
+            "State adapter enabled: {} (owner={}, timeout={}ms)",
+            adapter_config.url,
+            adapter_config.owner,
+            adapter_config.timeout_ms
+        );
+        let handle = tokio::spawn(state_adapter::run(adapter_config, state_rx, shutdown_rx));
+        Some((shutdown_tx, handle))
+    } else {
+        log::info!("State adapter disabled (marusia_d.url is empty)");
+        None
+    };
+
     log::info!("Xiaozhi Core Started. Entering Event Loop...");
 
+    let mut shutdown = Box::pin(shutdown_signal());
     loop {
         tokio::select! {
-            _ = signal::ctrl_c() => {
-                log::info!("Received Ctrl+C, shutting down...");
+            _ = &mut shutdown => {
+                log::info!("Shutdown signal received, shutting down...");
                 break;
             }
             Some(event) = rx_net_event.recv() => controller.handle_net_event(event).await,
@@ -183,5 +204,33 @@ async fn main() -> anyhow::Result<()> {
             Some(event) = rx_gui_event.recv() => controller.handle_gui_event(event).await,
         }
     }
+
+    if let Some((shutdown_tx, handle)) = adapter_shutdown {
+        // Best-effort `idle` on a normal stop; never delay exit for long.
+        let _ = shutdown_tx.send(true);
+        let _ = tokio::time::timeout(tokio::time::Duration::from_millis(1500), handle).await;
+    }
     Ok(())
+}
+
+/// Ctrl+C (SIGINT) and SIGTERM (docker stop) both end the process cleanly.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }

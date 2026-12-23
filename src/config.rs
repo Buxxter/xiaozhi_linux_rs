@@ -47,6 +47,36 @@ fn default_true() -> bool {
     true
 }
 
+/// Connection to the `marusia-d` REST API (state indication on the speaker).
+/// An empty `url` disables the adapter completely: no task, no HTTP requests.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct MarusiaDConfig {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default = "default_marusia_owner")]
+    pub owner: String,
+    #[serde(default = "default_marusia_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_marusia_owner() -> String {
+    "xiaozhi".to_string()
+}
+
+fn default_marusia_timeout_ms() -> u64 {
+    1000
+}
+
+impl Default for MarusiaDConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            owner: default_marusia_owner(),
+            timeout_ms: default_marusia_timeout_ms(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Config {
     // 音频设备配置
@@ -87,6 +117,10 @@ pub struct Config {
 
     // MCP配置
     pub mcp: McpConfig,
+
+    /// State indication adapter (`marusia-d` REST). Absent in old configs.
+    #[serde(default)]
+    pub marusia_d: MarusiaDConfig,
 }
 
 impl Config {
@@ -183,6 +217,8 @@ impl Config {
             // MCP配置
             mcp: serde_json::from_str(env!("MCP_CONFIG_JSON"))
                 .map_err(|_| "Failed to parse MCP_CONFIG_JSON")?,
+
+            marusia_d: MarusiaDConfig::default(),
         })
     }
 
@@ -216,6 +252,23 @@ impl Config {
                 "配置错误：播放采样率 {}Hz 不合法 (支持 8000-192000)",
                 self.playback_sample_rate
             );
+        }
+
+        let url = self.marusia_d.url.trim();
+        if !url.is_empty() {
+            match url::Url::parse(url) {
+                Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {}
+                _ => anyhow::bail!(
+                    "配置错误：marusia_d.url 必须是 http:// 或 https:// URL (сейчас: {})",
+                    url
+                ),
+            }
+            if self.marusia_d.timeout_ms == 0 {
+                anyhow::bail!("配置错误：marusia_d.timeout_ms должен быть > 0");
+            }
+            if self.marusia_d.owner.trim().is_empty() {
+                anyhow::bail!("配置错误：marusia_d.owner не может быть пустым");
+            }
         }
 
         Ok(())

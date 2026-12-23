@@ -24,5 +24,10 @@
   "mcp": {
     "enabled": false,
     "tools": []
+  },
+  "marusia_d": {
+    "url": "${MARUSIA_D_URL}",
+    "owner": "xiaozhi",
+    "timeout_ms": 1000
   }
 }

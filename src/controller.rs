@@ -71,11 +71,21 @@ impl CoreController {
                 }
             }
             NetEvent::Disconnected => {
-                log::info!("WebSocket Disconnected; session closed");
+                // A drop while the session is still open is a network failure;
+                // an intentional end (session_close) has already cleared it.
+                let unexpected = self.session_active;
+                log::info!(
+                    "WebSocket Disconnected; session closed (unexpected={})",
+                    unexpected
+                );
                 self.session_active = false;
                 self.hello_received = false;
                 self.should_mute_mic = true;
-                self.state = SystemState::Idle;
+                self.state = if unexpected {
+                    SystemState::NetworkError
+                } else {
+                    SystemState::Idle
+                };
                 self.broadcast_state();
                 if let Err(e) = self.gui_bridge.send_message(r#"{"state": 3}"#).await {
                     log::error!("Failed to send to GUI: {}", e);
@@ -209,6 +219,12 @@ impl CoreController {
             "stt" => {
                 if let Some(text_content) = msg.text {
                     log::info!("STT Result: {}", text_content);
+                }
+                // Recognition is done; the server is now generating the reply
+                // (the next state change is tts start / Speaking).
+                if self.state != SystemState::Processing {
+                    self.state = SystemState::Processing;
+                    self.broadcast_state();
                 }
             }
             other => {

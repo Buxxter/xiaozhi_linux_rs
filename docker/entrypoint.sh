@@ -14,6 +14,8 @@ CONFIG="${CONFIG_DIR}/xiaozhi_config.json"
 mkdir -p "${CONFIG_DIR}"
 
 export XIAOZHI_WS_URL XIAOZHI_OTA_URL DEVICE_ID
+# Optional: marusia-d REST URL for state indication; empty disables it.
+export MARUSIA_D_URL="${MARUSIA_D_URL:-}"
 
 # A path is "mounted" when it is a mount point in mountinfo, field 5.
 mounted() {
@@ -21,7 +23,7 @@ mounted() {
 }
 
 render() {
-    envsubst '${XIAOZHI_WS_URL} ${XIAOZHI_OTA_URL} ${DEVICE_ID}' \
+    envsubst '${XIAOZHI_WS_URL} ${XIAOZHI_OTA_URL} ${DEVICE_ID} ${MARUSIA_D_URL}' \
         < "${TEMPLATE}" > "${CONFIG}.tmp"
     mv "${CONFIG}.tmp" "${CONFIG}"
     echo "entrypoint: rendered ${CONFIG} from ${TEMPLATE}"
