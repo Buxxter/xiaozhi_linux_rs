@@ -179,8 +179,16 @@ impl CoreController {
                 if let Some(state) = &msg.state {
                     if state == "start" || state == "sentence_start" {
                         self.should_mute_mic = true;
-                        self.state = SystemState::Speaking;
-                        self.broadcast_state();
+                        // The server sends tts start/sentence_start before the
+                        // audio is actually ready; keep Processing (thinking)
+                        // and switch to Speaking on the first audio packet in
+                        // process_server_audio().
+                        if self.state != SystemState::Processing
+                            && self.state != SystemState::Speaking
+                        {
+                            self.state = SystemState::Processing;
+                            self.broadcast_state();
+                        }
                         log::info!("TTS started (state={}); muting mic, sending state 6 to GUI", state);
                         if let Err(e) = self.gui_bridge.send_message(r#"{"state": 6}"#).await {
                             log::error!("Failed to send state 6 to GUI: {}", e);
